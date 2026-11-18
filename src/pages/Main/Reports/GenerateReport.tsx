@@ -121,6 +121,11 @@ const ACH_REPORTS = [
 // Reports whose only parameter is the chosen expense sheet.
 const SHEET_REPORTS = ['employee_expense_sheet_report'];
 
+// Reports whose "from" date defaults to the first day of the current year
+// (the "to" date still defaults to today): every NAP report and the PSI
+// Dealer Ach Report.
+const YEAR_START_REPORTS = [...NAP_REPORTS, 'bm_dealer_psi_ach_report'];
+
 const GenerateReport = () => {
   const { state } = useLocation();
   // The browser keeps the navigation state across reloads, so the form is
@@ -172,16 +177,21 @@ const GenerateReport = () => {
 
   useEffect(() => {
     if (!fields) return;
+    // NAP and PSI Dealer reports start the range at the first day of the
+    // current year; every other report starts at today.
+    const defaultFrom = YEAR_START_REPORTS.includes(code)
+      ? dayjs().startOf('year').format('DD-MM-YYYY')
+      : dayjs(new Date()).format('DD-MM-YYYY');
     const dynFields = fields
       .map((field) => ({
         [field]: ['territory_ids', 'month_ids', 'policy_ids', 'region_ids', 'brand_ids', 'category_ids'].includes(field) ? [] : '',
-        date_from: dayjs(new Date()).format('DD-MM-YYYY'),
+        date_from: defaultFrom,
         date_to: dayjs(new Date()).format('DD-MM-YYYY'),
         is_yoy: false,
       }))
       .reduce((acc, val) => Object.assign(acc, val), {});
     setDynamicFields(dynFields);
-  }, [fields]);
+  }, [fields, code]);
 
   useEffect(() => {
     if (fields?.includes('sort_column')) {

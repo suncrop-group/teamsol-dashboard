@@ -524,7 +524,7 @@ export const saleReports: AccountTiles = [
     code: 'sale_analysis_report',
   },
   {
-    title: 'BM PSI Dealer Ach Report',
+    title: 'PSI Dealer Ach Report',
     icon: Reports,
     path: 'GenerateReport',
     fields: ['date_from', 'date_to', 'region_id', 'territory_id', 'year_id'],
