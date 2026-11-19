@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import {
@@ -6,6 +6,7 @@ import {
   Container,
   Group,
   Loader,
+  Pagination,
   Paper,
   Select,
   SimpleGrid,
@@ -24,6 +25,8 @@ import { CalendarIcon, Download, Eye, FileText, Search } from 'lucide-react';
 import dayjs from 'dayjs';
 import LazyReportViewer from './LazyReportViewer';
 import { canSharePdf, savePdf, sharePdf } from '@/lib/pdfFile';
+
+const PAGE_SIZE = 50;
 
 // Odoo's payment_mode, shown in words.
 const PAYMENT_LABELS: Record<string, string> = {
@@ -54,6 +57,13 @@ const formatPrice = (amount?: number | null) =>
         maximumFractionDigits: 2,
       })}`;
 
+// A DatePickerInput value → the YYYY-MM-DD the backend expects, or ''.
+const dayParam = (value: string | null) => {
+  if (!value) return '';
+  const d = dayjs(value);
+  return d.isValid() ? d.format('YYYY-MM-DD') : '';
+};
+
 interface Sheet {
   id: number;
   name: string;
@@ -75,11 +85,15 @@ const ExpenseSheetReport = ({ title, code }: Props) => {
 
   const [loading, setLoading] = useState(true);
   const [sheets, setSheets] = useState<Sheet[]>([]);
+  const [total, setTotal] = useState(0);
+  const [pages, setPages] = useState(1);
+  const [page, setPage] = useState(1);
 
-  // Filters.
+  // Filters. `search` is what the user types; `debouncedSearch` is what we send.
   const [status, setStatus] = useState('');
   const [paymentMode, setPaymentMode] = useState('');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [dateFrom, setDateFrom] = useState<string | null>(null);
   const [dateTo, setDateTo] = useState<string | null>(null);
 
@@ -94,54 +108,56 @@ const ExpenseSheetReport = ({ title, code }: Props) => {
   const [viewing, setViewing] = useState(false);
   const canShare = canSharePdf();
 
+  // Debounce the search box so typing doesn't hammer the backend.
   useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 400);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  // Any filter change resets to the first page (skip the initial mount).
+  const mounted = useRef(false);
+  useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
+    setPage(1);
+  }, [status, paymentMode, debouncedSearch, dateFrom, dateTo]);
+
+  const fromParam = dayParam(dateFrom);
+  const toParam = dayParam(dateTo);
+
+  // Fetch a page whenever the page or any applied filter changes.
+  useEffect(() => {
+    const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
+    if (status) params.set('status', status);
+    if (paymentMode) params.set('payment_mode', paymentMode);
+    if (debouncedSearch) params.set('search', debouncedSearch);
+    if (fromParam) params.set('date_from', fromParam);
+    if (toParam) params.set('date_to', toParam);
+
+    setLoading(true);
     callApi(
       'GET',
-      '/v2/lookups/expense-sheets',
+      `/v2/lookups/expense-sheets?${params.toString()}`,
       {},
       (res) => {
         setSheets(res?.data || []);
+        setTotal(res?.total ?? 0);
+        setPages(Math.max(1, res?.pages ?? 1));
         setLoading(false);
       },
       () => {
         setSheets([]);
+        setTotal(0);
+        setPages(1);
         setLoading(false);
         toast.error('Error fetching expense sheets', {
           description: 'Please try again',
         });
       },
     );
-  }, []);
-
-  const filtered = useMemo(() => {
-    return sheets.filter((sheet) => {
-      if (status) {
-        const matches =
-          status === 'approve'
-            ? String(sheet.state).startsWith('approve')
-            : sheet.state === status;
-        if (!matches) return false;
-      }
-      if (paymentMode && sheet.payment_mode !== paymentMode) return false;
-      if (
-        search &&
-        !String(sheet.name || '')
-          .toLowerCase()
-          .includes(search.trim().toLowerCase())
-      ) {
-        return false;
-      }
-      if (sheet.date) {
-        const on = dayjs(sheet.date);
-        if (dateFrom && on.isBefore(dayjs(dateFrom), 'day')) return false;
-        if (dateTo && on.isAfter(dayjs(dateTo), 'day')) return false;
-      } else if (dateFrom || dateTo) {
-        // A sheet with no date cannot satisfy a date-range filter.
-        return false;
-      }
-      return true;
-    });
-  }, [sheets, status, paymentMode, search, dateFrom, dateTo]);
+  }, [page, status, paymentMode, debouncedSearch, fromParam, toParam]);
 
   const runReport = (sheet: Sheet, action: 'view' | 'download') => {
     setBusy({ id: sheet.id, action });
@@ -202,6 +218,14 @@ const ExpenseSheetReport = ({ title, code }: Props) => {
       toast.error('Could not share the report', { description: 'Error' });
     }
   };
+
+  // "Showing 1–50 of 214"
+  const rangeLabel = useMemo(() => {
+    if (!total) return '';
+    const start = (page - 1) * PAGE_SIZE + 1;
+    const end = Math.min(page * PAGE_SIZE, total);
+    return `Showing ${start}–${end} of ${total}`;
+  }, [page, total]);
 
   return (
     <Container size="lg" px={0}>
@@ -268,71 +292,88 @@ const ExpenseSheetReport = ({ title, code }: Props) => {
             <Group justify="center" h={256}>
               <Loader />
             </Group>
-          ) : filtered.length === 0 ? (
+          ) : sheets.length === 0 ? (
             <EmptyState
               icon={<FileText size={32} />}
               title={
-                sheets.length === 0
-                  ? 'No expense sheets found.'
-                  : 'No sheets match these filters.'
+                debouncedSearch || status || paymentMode || fromParam || toParam
+                  ? 'No sheets match these filters.'
+                  : 'No expense sheets found.'
               }
             />
           ) : (
-            <Table.ScrollContainer minWidth={720}>
-              <Table verticalSpacing="sm" highlightOnHover>
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>Name</Table.Th>
-                    <Table.Th>Price</Table.Th>
-                    <Table.Th>Payment Mode</Table.Th>
-                    <Table.Th>Status</Table.Th>
-                    <Table.Th>Actions</Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
-                  {filtered.map((sheet) => (
-                    <Table.Tr key={sheet.id}>
-                      <Table.Td>
-                        <Text fw={500}>{sheet.name}</Text>
-                      </Table.Td>
-                      <Table.Td>{formatPrice(sheet.amount)}</Table.Td>
-                      <Table.Td>{paymentLabel(sheet.payment_mode)}</Table.Td>
-                      <Table.Td>
-                        <StatusBadge status={sheet.state} />
-                      </Table.Td>
-                      <Table.Td>
-                        <Group gap="xs" wrap="nowrap">
-                          <Button
-                            variant="default"
-                            size="xs"
-                            leftSection={<Eye size={16} />}
-                            loading={
-                              busy?.id === sheet.id && busy.action === 'view'
-                            }
-                            disabled={!!busy && busy.id !== sheet.id}
-                            onClick={() => runReport(sheet, 'view')}
-                          >
-                            View
-                          </Button>
-                          <Button
-                            variant="default"
-                            size="xs"
-                            leftSection={<Download size={16} />}
-                            loading={
-                              busy?.id === sheet.id && busy.action === 'download'
-                            }
-                            disabled={!!busy && busy.id !== sheet.id}
-                            onClick={() => runReport(sheet, 'download')}
-                          >
-                            Download
-                          </Button>
-                        </Group>
-                      </Table.Td>
+            <Stack gap="md">
+              <Table.ScrollContainer minWidth={720}>
+                <Table verticalSpacing="sm" highlightOnHover>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Name</Table.Th>
+                      <Table.Th>Price</Table.Th>
+                      <Table.Th>Payment Mode</Table.Th>
+                      <Table.Th>Status</Table.Th>
+                      <Table.Th>Actions</Table.Th>
                     </Table.Tr>
-                  ))}
-                </Table.Tbody>
-              </Table>
-            </Table.ScrollContainer>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {sheets.map((sheet) => (
+                      <Table.Tr key={sheet.id}>
+                        <Table.Td>
+                          <Text fw={500}>{sheet.name}</Text>
+                        </Table.Td>
+                        <Table.Td>{formatPrice(sheet.amount)}</Table.Td>
+                        <Table.Td>{paymentLabel(sheet.payment_mode)}</Table.Td>
+                        <Table.Td>
+                          <StatusBadge status={sheet.state} />
+                        </Table.Td>
+                        <Table.Td>
+                          <Group gap="xs" wrap="nowrap">
+                            <Button
+                              variant="default"
+                              size="xs"
+                              leftSection={<Eye size={16} />}
+                              loading={
+                                busy?.id === sheet.id && busy.action === 'view'
+                              }
+                              disabled={!!busy && busy.id !== sheet.id}
+                              onClick={() => runReport(sheet, 'view')}
+                            >
+                              View
+                            </Button>
+                            <Button
+                              variant="default"
+                              size="xs"
+                              leftSection={<Download size={16} />}
+                              loading={
+                                busy?.id === sheet.id && busy.action === 'download'
+                              }
+                              disabled={!!busy && busy.id !== sheet.id}
+                              onClick={() => runReport(sheet, 'download')}
+                            >
+                              Download
+                            </Button>
+                          </Group>
+                        </Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              </Table.ScrollContainer>
+
+              <Group justify="space-between" wrap="wrap" gap="sm">
+                <Text size="sm" c="dimmed">
+                  {rangeLabel}
+                </Text>
+                {pages > 1 && (
+                  <Pagination
+                    value={page}
+                    onChange={setPage}
+                    total={pages}
+                    size="sm"
+                    withEdges
+                  />
+                )}
+              </Group>
+            </Stack>
           )}
         </Paper>
       </Stack>
