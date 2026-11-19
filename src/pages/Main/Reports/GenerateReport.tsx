@@ -31,6 +31,7 @@ import { PageHeader } from '@/components/app';
 import { CalendarIcon, FileText } from 'lucide-react';
 import dayjs from 'dayjs';
 import LazyReportViewer from './LazyReportViewer';
+import ExpenseSheetReport from './ExpenseSheetReport';
 import { canSharePdf, needsPdfViewer, savePdf, sharePdf } from '@/lib/pdfFile';
 
 interface Option {
@@ -126,7 +127,7 @@ const SHEET_REPORTS = ['employee_expense_sheet_report'];
 // Dealer Ach Report.
 const YEAR_START_REPORTS = [...NAP_REPORTS, 'bm_dealer_psi_ach_report'];
 
-const GenerateReport = () => {
+const GenerateReportForm = () => {
   const { state } = useLocation();
   // The browser keeps the navigation state across reloads, so the form is
   // read from the current definition; the state only says which report.
@@ -1358,6 +1359,23 @@ const GenerateReport = () => {
       </Stack>
     </Container>
   );
+};
+
+// The Employee Expense Sheet Report is a filterable list of the employee's
+// own sheets (name, price, payment mode, status) with per-row View/Download,
+// not the single-sheet form. Every other report uses the generic form.
+const GenerateReport = () => {
+  const { state } = useLocation();
+  const tile = allReports.find((t) => t.code === state?.code) || state || {};
+  if (tile?.code === 'employee_expense_sheet_report') {
+    return (
+      <ExpenseSheetReport
+        title={tile.title || 'Employee Expense Sheet Report'}
+        code={tile.code}
+      />
+    );
+  }
+  return <GenerateReportForm />;
 };
 
 export default GenerateReport;
