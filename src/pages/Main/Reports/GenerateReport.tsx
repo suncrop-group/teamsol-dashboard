@@ -169,12 +169,14 @@ const GenerateReportForm = () => {
     }
     return !optionalFields?.includes(key);
   };
+  // The PSI Dealer Ach Report picks its year from the company's YEI years
+  // (synced on their own), not the generic target years.
+  const usesYeiYears = code === 'bm_dealer_psi_ach_report';
+
   const [yearMonthData, setYearMonthData] = useState({
     months: [],
     years: [],
   });
-
-  console.log({ yearMonthData });
 
   useEffect(() => {
     if (!fields) return;
@@ -317,7 +319,10 @@ const GenerateReportForm = () => {
   ]);
 
   useEffect(() => {
-    if (fields?.includes('month_ids') || fields?.includes('year_id')) {
+    if (
+      !usesYeiYears &&
+      (fields?.includes('month_ids') || fields?.includes('year_id'))
+    ) {
       callApi(
         'GET',
         '/others/month-and-year',
@@ -367,7 +372,40 @@ const GenerateReportForm = () => {
         () => {},
       );
     }
-  }, [fields]);
+  }, [fields, usesYeiYears]);
+
+  // PSI Dealer Ach Report: years come from the company's YEI years, defaulting
+  // to the current year.
+  useEffect(() => {
+    if (usesYeiYears && fields?.includes('year_id')) {
+      callApi(
+        'GET',
+        '/v2/lookups/yei-years',
+        {},
+        (res) => {
+          const years = res?.data || [];
+          setYearMonthData((prev) => ({ ...prev, years }));
+
+          const currentYearStr = dayjs().year().toString();
+          let defaultYearId: number | '' = '';
+          if (years.length > 0) {
+            const matched = years.filter(
+              (y: { id: number; name: string }) => y.name === currentYearStr,
+            );
+            // The lookup is sorted newest-first, so the newest is the fallback.
+            defaultYearId = matched.length
+              ? matched[matched.length - 1].id
+              : years[0].id;
+          }
+          setDynamicFields((prev: Record<string, unknown>) => ({
+            ...prev,
+            year_id: defaultYearId,
+          }));
+        },
+        () => {},
+      );
+    }
+  }, [fields, usesYeiYears]);
 
   useEffect(() => {
     if (fields?.includes('brand_ids')) {
