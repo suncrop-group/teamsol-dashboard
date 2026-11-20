@@ -123,9 +123,9 @@ const ACH_REPORTS = [
 const SHEET_REPORTS = ['employee_expense_sheet_report'];
 
 // Reports whose "from" date defaults to the first day of the current year
-// (the "to" date still defaults to today): every NAP report and the PSI
-// Dealer Ach Report.
-const YEAR_START_REPORTS = [...NAP_REPORTS, 'bm_dealer_psi_ach_report'];
+// (the "to" date still defaults to today): every NAP report plus the
+// achievement reports (PSI Dealer and the RSM/TSM qualitative reports).
+const YEAR_START_REPORTS = [...NAP_REPORTS, ...ACH_REPORTS];
 
 const GenerateReportForm = () => {
   const { state } = useLocation();
