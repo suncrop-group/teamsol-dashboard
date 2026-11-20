@@ -610,9 +610,14 @@ const GenerateReportForm = () => {
       const territoryId = dynamicFields?.territory_id || false;
       const regionId = region?.id || false;
 
-      // A TM report needs a territory, except from a regional manager, for
-      // whom it covers the whole region.
-      if (code.startsWith('tm_') && !isRegionalManager && !territoryId) {
+      // A TM report — and the PSI Dealer report for a territory manager —
+      // needs a territory; a regional manager may leave it out for the whole
+      // region.
+      if (
+        !isRegionalManager &&
+        !territoryId &&
+        (code.startsWith('tm_') || code === 'bm_dealer_psi_ach_report')
+      ) {
         toast.error('Territory required', {
           description: 'Please select a territory to generate this report.',
         });
@@ -632,13 +637,21 @@ const GenerateReportForm = () => {
         ...(fields.includes('date_month') && {
           date_month: dynamicFields.date_month,
         }),
-        // Odoo takes the region with the territory too; a report with no
-        // territory picked covers the whole region.
-        region_id: regionId,
-        ...(code !== 'rsm_nap_target_vs_achievement_report' &&
-          code !== 'rsm_qualitative_ach_report' && {
-            territory_id: territoryId,
-          }),
+        // The PSI Dealer report scopes by ONE of territory or region, never
+        // both: a territory picked is sent on its own, otherwise the region
+        // covers the whole area. Every other report here sends the region
+        // alongside the territory (no territory = the whole region).
+        ...(code === 'bm_dealer_psi_ach_report'
+          ? territoryId
+            ? { territory_id: territoryId }
+            : { region_id: regionId }
+          : {
+              region_id: regionId,
+              ...(code !== 'rsm_nap_target_vs_achievement_report' &&
+                code !== 'rsm_qualitative_ach_report' && {
+                  territory_id: territoryId,
+                }),
+            }),
         // The RSM qualitative report is region-wide; division and national
         // are always false per the Odoo spec.
         ...(code === 'rsm_qualitative_ach_report' && {
