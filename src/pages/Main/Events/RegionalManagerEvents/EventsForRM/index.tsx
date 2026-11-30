@@ -33,7 +33,6 @@ import {
   Hash,
 } from 'lucide-react';
 import { toast } from '@/lib/toast';
-import dayjs from 'dayjs';
 import { callApi } from '@/api';
 import { isFailed, isUnsynced, recordRef, useQueuedRefresh } from '@/api/v2';
 import { resetProducts } from '@/redux/slices/OrderCreationSlice';
@@ -433,48 +432,63 @@ const EventsForRM = () => {
   >(undefined);
   const [toggleEventImages, setToggleEventImages] = useState([]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [pagination, setPagination] = useState({
+    total: 0,
+    page: 1,
+    limit: 50,
+    totalPages: 0,
+  });
+  const [currentPage, setCurrentPage] = useState(1);
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
   // `quiet` reloads in place, without swapping the list for a spinner.
-  const fetchSalesOrders = (quiet = false) => {
+  // Search and date are applied by the server; grouping is done here, on the
+  // current page.
+  const fetchEvents = (page = 1, quiet = false) => {
     if (!quiet) dispatch(resetProducts());
+    const onSuccess = (response) => {
+      setLoading(false);
+      setEvents(response.data);
+      if (response.pagination) {
+        setPagination(response.pagination);
+      }
+    };
     const onError = () => {
       setLoading(false);
       if (!quiet) toast.error('Failed to fetch events');
     };
-    // The list is searched and grouped here, so every page is loaded.
-    const loadPage = (page, loaded) => {
-      callApi(
-        'GET',
-        `${RESOURCE}?limit=200&page=${page}`,
-        null,
-        (response) => {
-          const all = [...loaded, ...(response.data || [])];
-          if (response.pagination?.hasMore) {
-            loadPage(page + 1, all);
-            return;
-          }
-          setLoading(false);
-          all.sort(
-            (a, b) =>
-              dayjs(b.createdAt).valueOf() - dayjs(a.createdAt).valueOf(),
-          );
-          setEvents(all);
-        },
-        onError,
-      );
-    };
     if (!quiet) setLoading(true);
-    loadPage(1, []);
+
+    const params = new URLSearchParams({
+      page: page.toString(),
+      limit: '100',
+    });
+
+    if (searchQuery) params.append('search', searchQuery);
+    if (selectedDateRange?.from && selectedDateRange?.to) {
+      params.append('startDate', selectedDateRange.from.toISOString());
+      params.append('endDate', selectedDateRange.to.toISOString());
+    }
+
+    callApi('GET', `${RESOURCE}?${params.toString()}`, null, onSuccess, onError);
   };
 
+  // A changed search or date range always starts back at page 1.
   useEffect(() => {
-    fetchSalesOrders();
-    // eslint-disable-next-line
-  }, []);
+    setCurrentPage(1);
+  }, [searchQuery, selectedDateRange]);
 
-  useQueuedRefresh(events, () => fetchSalesOrders(true));
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchEvents(currentPage);
+    }, 500);
+
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line
+  }, [currentPage, searchQuery, selectedDateRange]);
+
+  useQueuedRefresh(events, () => fetchEvents(currentPage, true));
 
   const groupByTerritory = () => {
     const grouped = events.reduce((acc, event) => {
@@ -525,29 +539,8 @@ const EventsForRM = () => {
     });
   };
 
-  const isFilterMatch = (item) => {
-    const matchesSearch =
-      item?.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item?.region?.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item?.territory?.name
-        ?.toLowerCase()
-        .includes(searchQuery.toLowerCase()) ||
-      item?.event_type?.name
-        ?.toLowerCase()
-        .includes(searchQuery.toLowerCase()) ||
-      recordRef(item).toLowerCase().includes(searchQuery.toLowerCase());
-
-    const matchesDate =
-      !(selectedDateRange?.from && selectedDateRange?.to) ||
-      (dayjs(item?.date).valueOf() >=
-        dayjs(selectedDateRange.from).startOf('day').valueOf() &&
-        dayjs(item?.date).valueOf() <=
-          dayjs(selectedDateRange.to).endOf('day').valueOf());
-    return matchesSearch && matchesDate;
-  };
-
-  const filteredEvents = events.filter(isFilterMatch);
-
+  // The server has already searched and date-filtered the page; grouping is
+  // the only local step.
   let groupedEvents = [];
   if (filterBy.territory && filterBy.stages) {
     groupedEvents = groupByTerritoryAndStages();
@@ -556,8 +549,7 @@ const EventsForRM = () => {
   } else if (filterBy.stages) {
     groupedEvents = groupByStages();
   } else {
-    groupedEvents =
-      filteredEvents.length > 0 ? [{ title: '', data: filteredEvents }] : [];
+    groupedEvents = events.length > 0 ? [{ title: '', data: events }] : [];
   }
 
   const flattenedSections =
@@ -565,15 +557,13 @@ const EventsForRM = () => {
       ? groupedEvents.flatMap((territorySection) =>
           territorySection.data.map((stageSection) => ({
             title: `${territorySection.title} - ${stageSection.title}`,
-            data: stageSection.data.filter(isFilterMatch),
+            data: stageSection.data,
           })),
         )
-      : groupedEvents
-          .map((section) => ({
-            title: section.title,
-            data: section.data.filter(isFilterMatch),
-          }))
-          .filter((item) => item.data.length > 0);
+      : groupedEvents.map((section) => ({
+          title: section.title,
+          data: section.data,
+        }));
 
   return (
     <Container size="xl" px={0}>
@@ -699,7 +689,7 @@ const EventsForRM = () => {
                           toggleEventImages={toggleEventImages}
                           setToggleEventImages={setToggleEventImages}
                           setSelectedImage={setSelectedImage}
-                          onChanged={() => fetchSalesOrders(true)}
+                          onChanged={() => fetchEvents(currentPage, true)}
                         />
                       ))}
                     </Table.Tbody>
@@ -714,7 +704,7 @@ const EventsForRM = () => {
                       item={item}
                       toggleEventImages={toggleEventImages}
                       setToggleEventImages={setToggleEventImages}
-                      onChanged={() => fetchSalesOrders(true)}
+                      onChanged={() => fetchEvents(currentPage, true)}
                     />
                   ))}
                 </Stack>
@@ -747,6 +737,62 @@ const EventsForRM = () => {
           </Stack>
         )}
       </Paper>
+
+      {/* Pagination Controls */}
+      {!loading && pagination.totalPages > 1 && (
+        <Paper withBorder shadow="sm" p="md" mt="lg">
+          <Group justify="space-between" gap="sm">
+            <Text size="sm" c="dimmed" fw={500}>
+              Showing{' '}
+              <Text span fw={600} c="var(--mantine-color-text)">
+                {(currentPage - 1) * pagination.limit + 1}
+              </Text>{' '}
+              to{' '}
+              <Text span fw={600} c="var(--mantine-color-text)">
+                {Math.min(currentPage * pagination.limit, pagination.total)}
+              </Text>{' '}
+              of{' '}
+              <Text span fw={600} c="var(--mantine-color-text)">
+                {pagination.total}
+              </Text>{' '}
+              events
+            </Text>
+            <Group gap="xs">
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
+                disabled={currentPage === 1 || loading}
+              >
+                Previous
+              </Button>
+              <Group gap={6} mx="xs">
+                <Text size="sm" fw={500}>
+                  Page
+                </Text>
+                <Badge variant="light" size="lg" radius="md">
+                  {currentPage}
+                </Badge>
+                <Text size="sm" fw={500}>
+                  of {pagination.totalPages}
+                </Text>
+              </Group>
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() =>
+                  setCurrentPage((prev) =>
+                    Math.min(prev + 1, pagination.totalPages),
+                  )
+                }
+                disabled={currentPage === pagination.totalPages || loading}
+              >
+                Next
+              </Button>
+            </Group>
+          </Group>
+        </Paper>
+      )}
 
       {/* Shared Image Modal for Desktop Table */}
       {selectedImage && (

@@ -32,7 +32,6 @@ import {
   Plus,
   Search,
 } from "lucide-react";
-import dayjs from "dayjs";
 import { callApi } from "@/api";
 import { isFailed, isUnsynced, recordRef, useQueuedRefresh } from "@/api/v2";
 import { resetProducts } from "@/redux/slices/OrderCreationSlice";
@@ -125,6 +124,9 @@ const EventsCard = ({
                 status={item?.verified ? "Verified" : "Unverified"}
                 size="sm"
               />
+              {item?.tmo_approved && (
+                <StatusBadge status="TMO Approved" size="sm" />
+              )}
             </Stack>
           </Group>
           <Stack gap={4}>
@@ -329,6 +331,9 @@ const EventsTableRow = ({
                 )
               }
             />
+            {item?.tmo_approved && (
+              <StatusBadge status="TMO Approved" size="sm" />
+            )}
             {item?.rsmAttended && (
               <Badge
                 color="green"
@@ -405,57 +410,77 @@ const TerritoryManagerEvents = () => {
   const [selectedDateRange, setSelectedDateRange] = useState<
     DateRange | undefined
   >(undefined);
+  // Server-side status filters. An absent key means "no filter on this field".
+  const [statusFilters, setStatusFilters] = useState<{
+    verified?: boolean;
+    cancelled?: boolean;
+    tmo_approved?: boolean;
+  }>({});
   const [toggleEventImages, setToggleEventImages] = useState<string[]>([]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [pagination, setPagination] = useState({
+    total: 0,
+    page: 1,
+    limit: 50,
+    totalPages: 0,
+  });
+  const [currentPage, setCurrentPage] = useState(1);
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
   // `quiet` reloads in place, without swapping the list for a spinner.
-  // The server returns at most 200 events a page, so every page is read.
-  const fetchSalesOrders = (quiet = false) => {
-    if (!quiet) {
-      dispatch(resetProducts());
-      setLoading(true);
-    }
-    const onError = () => {
+  // Search, date and status filters are applied by the server; grouping is
+  // the only thing done here, on the current page.
+  const fetchEvents = (page = 1, quiet = false) => {
+    if (!quiet) dispatch(resetProducts());
+    const onSuccess = (response) => {
       setLoading(false);
-      if (!quiet) {
-        toast.error("Failed to fetch events", {
-          description: "Error",
-        });
+      setEvents(response.data);
+      if (response.pagination) {
+        setPagination(response.pagination);
       }
     };
-    const fetchPage = (page, previous) => {
-      callApi(
-        "GET",
-        `${RESOURCE}?limit=200&page=${page}`,
-        null,
-        (response) => {
-          const all = [...previous, ...(response.data || [])];
-          if (response.pagination?.hasMore) {
-            fetchPage(page + 1, all);
-            return;
-          }
-          setLoading(false);
-          all.sort(
-            (a, b) =>
-              dayjs(b.createdAt).valueOf() - dayjs(a.createdAt).valueOf(),
-          );
-          setEvents(all);
-        },
-        onError,
-      );
+    const onError = () => {
+      setLoading(false);
+      if (!quiet) toast.error("Failed to fetch events", { description: "Error" });
     };
-    fetchPage(1, []);
+    if (!quiet) setLoading(true);
+
+    const params = new URLSearchParams({
+      page: page.toString(),
+      limit: "100",
+    });
+
+    if (searchQuery) params.append("search", searchQuery);
+    if (selectedDateRange?.from && selectedDateRange?.to) {
+      params.append("startDate", selectedDateRange.from.toISOString());
+      params.append("endDate", selectedDateRange.to.toISOString());
+    }
+    if (statusFilters.verified !== undefined)
+      params.append("verified", String(statusFilters.verified));
+    if (statusFilters.cancelled !== undefined)
+      params.append("cancelled", String(statusFilters.cancelled));
+    if (statusFilters.tmo_approved !== undefined)
+      params.append("tmo_approved", String(statusFilters.tmo_approved));
+
+    callApi("GET", `${RESOURCE}?${params.toString()}`, null, onSuccess, onError);
   };
 
+  // A changed search, date range or status filter always starts at page 1.
   useEffect(() => {
-    fetchSalesOrders();
+    setCurrentPage(1);
+  }, [searchQuery, selectedDateRange, statusFilters]);
 
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchEvents(currentPage);
+    }, 500);
 
-  useQueuedRefresh(events, () => fetchSalesOrders(true));
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line
+  }, [currentPage, searchQuery, selectedDateRange, statusFilters]);
+
+  useQueuedRefresh(events, () => fetchEvents(currentPage, true));
 
   const groupByStages = () => {
     const grouped = events.reduce((acc, event) => {
@@ -474,38 +499,31 @@ const TerritoryManagerEvents = () => {
     }));
   };
 
-  const isFilterMatch = (item) => {
-    const matchesSearch =
-      item?.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item?.region?.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item?.territory?.name
-        ?.toLowerCase()
-        .includes(searchQuery.toLowerCase()) ||
-      item?.event_type?.name
-        ?.toLowerCase()
-        .includes(searchQuery.toLowerCase()) ||
-      recordRef(item).toLowerCase().includes(searchQuery.toLowerCase());
+  // Any server-side filter in effect, used to keep the Filter control reachable
+  // even when the result is empty (so the user can clear the filter).
+  const hasActiveFilters =
+    !!searchQuery ||
+    !!(selectedDateRange?.from && selectedDateRange?.to) ||
+    statusFilters.verified !== undefined ||
+    statusFilters.cancelled !== undefined ||
+    statusFilters.tmo_approved !== undefined;
 
-    const matchesDate =
-      !(selectedDateRange?.from && selectedDateRange?.to) ||
-      (dayjs(item?.date).valueOf() >=
-        dayjs(selectedDateRange.from).startOf("day").valueOf() &&
-        dayjs(item?.date).valueOf() <=
-          dayjs(selectedDateRange.to).endOf("day").valueOf());
-    return matchesSearch && matchesDate;
-  };
+  const toggleStatusFilter = (
+    key: "verified" | "cancelled" | "tmo_approved",
+    checked: boolean,
+  ) =>
+    setStatusFilters((prev) => {
+      const next = { ...prev };
+      if (checked) next[key] = true;
+      else delete next[key];
+      return next;
+    });
 
-  const filteredEvents = events.filter(isFilterMatch);
-
+  // The server has already filtered the page; grouping is the only local step.
   const groupedEvents = filterBy.stages
     ? groupByStages()
-        .map((section) => ({
-          ...section,
-          data: section.data.filter(isFilterMatch),
-        }))
-        .filter((section) => section.data.length > 0)
-    : filteredEvents.length > 0
-      ? [{ title: "", data: filteredEvents }]
+    : events.length > 0
+      ? [{ title: "", data: events }]
       : [];
 
   return (
@@ -515,7 +533,7 @@ const TerritoryManagerEvents = () => {
         back={() => navigate("/")}
         actions={
           <>
-            {events.length > 0 && (
+            {(events.length > 0 || hasActiveFilters) && (
               <Button
                 variant="default"
                 leftSection={<Filter size={16} />}
@@ -575,7 +593,7 @@ const TerritoryManagerEvents = () => {
                         <EventsTableRow
                           key={`desktop-${item._id}`}
                           item={item}
-                          onChanged={() => fetchSalesOrders(true)}
+                          onChanged={() => fetchEvents(currentPage, true)}
                           toggleEventImages={toggleEventImages}
                           setToggleEventImages={setToggleEventImages}
                           setSelectedImage={setSelectedImage}
@@ -591,7 +609,7 @@ const TerritoryManagerEvents = () => {
                     <EventsCard
                       key={`mobile-${item._id}`}
                       item={item}
-                      onChanged={() => fetchSalesOrders(true)}
+                      onChanged={() => fetchEvents(currentPage, true)}
                       toggleEventImages={toggleEventImages}
                       setToggleEventImages={setToggleEventImages}
                     />
@@ -614,6 +632,62 @@ const TerritoryManagerEvents = () => {
         )}
       </Paper>
 
+      {/* Pagination Controls */}
+      {!loading && pagination.totalPages > 1 && (
+        <Paper withBorder shadow="sm" p="md" mt="lg">
+          <Group justify="space-between" gap="sm">
+            <Text size="sm" c="dimmed" fw={500}>
+              Showing{" "}
+              <Text span fw={600} c="var(--mantine-color-text)">
+                {(currentPage - 1) * pagination.limit + 1}
+              </Text>{" "}
+              to{" "}
+              <Text span fw={600} c="var(--mantine-color-text)">
+                {Math.min(currentPage * pagination.limit, pagination.total)}
+              </Text>{" "}
+              of{" "}
+              <Text span fw={600} c="var(--mantine-color-text)">
+                {pagination.total}
+              </Text>{" "}
+              events
+            </Text>
+            <Group gap="xs">
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
+                disabled={currentPage === 1 || loading}
+              >
+                Previous
+              </Button>
+              <Group gap={6} mx="xs">
+                <Text size="sm" fw={500}>
+                  Page
+                </Text>
+                <Badge variant="light" size="lg" radius="md">
+                  {currentPage}
+                </Badge>
+                <Text size="sm" fw={500}>
+                  of {pagination.totalPages}
+                </Text>
+              </Group>
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() =>
+                  setCurrentPage((prev) =>
+                    Math.min(prev + 1, pagination.totalPages),
+                  )
+                }
+                disabled={currentPage === pagination.totalPages || loading}
+              >
+                Next
+              </Button>
+            </Group>
+          </Group>
+        </Paper>
+      )}
+
       <Modal
         opened={filterModalVisible}
         onClose={() => setFilterModalVisible(false)}
@@ -625,6 +699,32 @@ const TerritoryManagerEvents = () => {
             onSelect={setSelectedDateRange}
             triggerMode="input"
           />
+          <Stack gap="xs">
+            <Text size="sm" fw={500}>
+              Status
+            </Text>
+            <Checkbox
+              label="Verified"
+              checked={statusFilters.verified === true}
+              onChange={(e) =>
+                toggleStatusFilter("verified", e.currentTarget.checked)
+              }
+            />
+            <Checkbox
+              label="Cancelled"
+              checked={statusFilters.cancelled === true}
+              onChange={(e) =>
+                toggleStatusFilter("cancelled", e.currentTarget.checked)
+              }
+            />
+            <Checkbox
+              label="TMO Approved"
+              checked={statusFilters.tmo_approved === true}
+              onChange={(e) =>
+                toggleStatusFilter("tmo_approved", e.currentTarget.checked)
+              }
+            />
+          </Stack>
           <Checkbox
             label="Group by Event Stages"
             checked={selectedFilter === "stages"}

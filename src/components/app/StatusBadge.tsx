@@ -3,6 +3,7 @@ import { Badge, type BadgeProps } from '@mantine/core';
 const GREEN = [
   'sent', 'approved', 'approve', 'confirmed', 'done', 'success', 'completed',
   'announced', 'sale order', 'sale', 'paid', 'invoice', 'submit', 'verified',
+  'tmo approved', 'tmo',
 ];
 const YELLOW = [
   'pending', 'approval', 'to report', 'new', 'in transit',

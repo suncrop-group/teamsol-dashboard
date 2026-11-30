@@ -391,6 +391,7 @@ const TMCreatedEventDetails = () => {
     name: "",
     event_stage_id: 0,
     verified: false,
+    tmo_approved: false,
     event_stage: { name: "" },
     images: [],
   });
@@ -492,7 +493,9 @@ const TMCreatedEventDetails = () => {
     );
   };
 
-  const handleAddAttendee = () => {
+  // `keepOpen` ("Save and Add New", add mode only) leaves the modal open with
+  // a fresh, empty form so the next attendee can be entered right away.
+  const handleAddAttendee = (keepOpen = false) => {
     if (!attendee.name || !attendee.phone_no || !attendee.land_area) {
       toast.error("Please fill all fields", { description: "Error" });
       return;
@@ -506,13 +509,17 @@ const TMCreatedEventDetails = () => {
         toast.success("Attendee added successfully", {
           description: "Success",
         });
+        // Rotate the dedupe key so the next add is treated as distinct.
         attendeeRequestId.current = newRequestId();
       }
       refetchQuietly();
-      setIsAttendeeDialogOpen(false);
-      setEditingAttendee(null);
+      // Reset the form for whatever comes next.
       setAttendee(EMPTY_ATTENDEE);
       setAttendeesSearchResult([]);
+      // "Save and Add New" keeps the modal open to add another.
+      if (keepOpen && !editing) return;
+      setIsAttendeeDialogOpen(false);
+      setEditingAttendee(null);
     };
     const onError = (error) => {
       setAddAttendeeLoading(false);
@@ -958,6 +965,29 @@ const TMCreatedEventDetails = () => {
 
             <Paper withBorder shadow="sm" p="lg">
               <Stack gap="lg">
+                <Group gap="xs">
+                  {(isUnsynced(event) ? event?.status : event?.event_stage?.name) && (
+                    <StatusBadge
+                      status={
+                        isUnsynced(event)
+                          ? event?.status
+                          : event?.event_stage?.name
+                      }
+                      size="sm"
+                    />
+                  )}
+                  <StatusBadge
+                    status={event?.verified ? "Verified" : "Unverified"}
+                    size="sm"
+                  />
+                  {event?.tmo_approved && (
+                    <StatusBadge
+                      status="TMO Approved"
+                      size="sm"
+                      leftSection={<CheckCheck size={12} />}
+                    />
+                  )}
+                </Group>
                 <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
                   <Box>
                     <Text size="sm" c="dimmed">
@@ -1393,9 +1423,30 @@ const TMCreatedEventDetails = () => {
                   }));
                 }}
               />
-              <Button onClick={handleAddAttendee} loading={addAttendeeLoading}>
-                {editingAttendee ? "Save & Resend" : "Add Attendee"}
-              </Button>
+              {editingAttendee ? (
+                <Button
+                  onClick={() => handleAddAttendee()}
+                  loading={addAttendeeLoading}
+                >
+                  Save & Resend
+                </Button>
+              ) : (
+                <Group grow>
+                  <Button
+                    variant="default"
+                    onClick={() => handleAddAttendee(true)}
+                    loading={addAttendeeLoading}
+                  >
+                    Save and Add New
+                  </Button>
+                  <Button
+                    onClick={() => handleAddAttendee(false)}
+                    loading={addAttendeeLoading}
+                  >
+                    Save and Close
+                  </Button>
+                </Group>
+              )}
             </Stack>
           </Modal>
 
