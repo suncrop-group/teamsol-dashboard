@@ -152,6 +152,7 @@ const GenerateReportForm = () => {
   const [brands, setBrands] = useState([]);
   const [categories, setCategories] = useState([]);
   const [sheets, setSheets] = useState([]);
+  const [pricelists, setPricelists] = useState([]);
   const navigate = useNavigate();
   const user = useSelector(selectUser);
   const isRegionalManager = user?.is_region_manager;
@@ -486,6 +487,42 @@ const GenerateReportForm = () => {
     }
   }, [fields]);
 
+  // The Team Sol pricelists, for the Team Sol Pricelist Report's dropdown.
+  // Odoo's list shape varies, so the id/name are read defensively.
+  useEffect(() => {
+    if (fields?.includes('pricelist_id')) {
+      callApi(
+        'GET',
+        '/v2/lookups/teamsol-pricelists',
+        {},
+        (res) => {
+          const raw = [
+            res,
+            res?.data,
+            res?.pricelists,
+            res?.result,
+            res?.data?.data,
+            res?.data?.pricelists,
+          ].find(Array.isArray);
+          setPricelists(
+            (raw || []).map((item: Record<string, unknown>) => ({
+              label: String(
+                item.name ?? item.display_name ?? item.label ?? `Pricelist #${item.id ?? item.value}`,
+              ),
+              value: item.id ?? item.value ?? item.pricelist_id,
+            })),
+          );
+        },
+        () => {
+          setPricelists([]);
+          toast.error('Error fetching pricelists', {
+            description: 'Please try again',
+          });
+        },
+      );
+    }
+  }, [fields]);
+
   const handleGenerateReport = () => {
     const missingFields = Object.keys(dynamicFields || {})?.filter((key) => {
       const value = dynamicFields[key];
@@ -586,6 +623,25 @@ const GenerateReportForm = () => {
     };
 
     const companyId = user?.company?.id ?? user?.company_id;
+
+    // Team Sol Pricelist Report: just the chosen pricelist, sent as `id`.
+    if (code === 'teamsol_pricelist_report') {
+      if (!dynamicFields?.pricelist_id) {
+        toast.error('Pricelist required', {
+          description: 'Please select a pricelist to generate this report.',
+        });
+        return;
+      }
+      setLoading(true);
+      callApi(
+        'POST',
+        '/v2/reports/generate',
+        { code, data: { company_id: companyId, id: dynamicFields.pricelist_id } },
+        onSuccess,
+        onError,
+      );
+      return;
+    }
 
     // Employee Expense Sheet Report: just the chosen sheet.
     if (SHEET_REPORTS.includes(code)) {
@@ -985,7 +1041,8 @@ const GenerateReportForm = () => {
           fields.includes('year_id') ||
           fields.includes('date_month') ||
           fields.includes('is_summary') ||
-          fields.includes('sheet_id')) && (
+          fields.includes('sheet_id') ||
+          fields.includes('pricelist_id')) && (
           <Paper withBorder shadow="sm" p="lg">
             <SectionTitle>Filters</SectionTitle>
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
@@ -1291,6 +1348,25 @@ const GenerateReportForm = () => {
                     setDynamicFields({
                       ...dynamicFields,
                       sheet_id: Number(value),
+                    })
+                  }
+                  searchable
+                  allowDeselect={false}
+                />
+              )}
+
+              {fields.includes('pricelist_id') && (
+                <Select
+                  label="Pricelist"
+                  withAsterisk={isRequired('pricelist_id')}
+                  placeholder="Select pricelist"
+                  data={toOptions(pricelists)}
+                  value={toSelectValue(dynamicFields?.pricelist_id)}
+                  onChange={(value) =>
+                    value !== null &&
+                    setDynamicFields({
+                      ...dynamicFields,
+                      pricelist_id: originalValue(pricelists, value),
                     })
                   }
                   searchable
