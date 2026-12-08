@@ -413,10 +413,10 @@ export const collectionTiles: AccountTiles = [
 
 export const saleReports: AccountTiles = [
   {
-    title: 'Team Sol Pricelist Report',
+    title: 'TeamSol Pricelist Report',
     icon: Reports,
     path: 'GenerateReport',
-    // Its only parameter is the chosen Team Sol pricelist (the dropdown is
+    // Its only parameter is the chosen TeamSol pricelist (the dropdown is
     // filled from /v2/lookups/teamsol-pricelists); sent to Odoo as `id`.
     fields: ['pricelist_id'],
     code: 'teamsol_pricelist_report',

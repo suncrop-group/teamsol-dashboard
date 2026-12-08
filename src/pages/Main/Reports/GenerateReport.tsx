@@ -32,6 +32,7 @@ import { CalendarIcon, FileText } from 'lucide-react';
 import dayjs from 'dayjs';
 import LazyReportViewer from './LazyReportViewer';
 import ExpenseSheetReport from './ExpenseSheetReport';
+import PricelistReport from './PricelistReport';
 import { canSharePdf, needsPdfViewer, savePdf, sharePdf } from '@/lib/pdfFile';
 
 interface Option {
@@ -487,7 +488,7 @@ const GenerateReportForm = () => {
     }
   }, [fields]);
 
-  // The Team Sol pricelists, for the Team Sol Pricelist Report's dropdown.
+  // The TeamSol pricelists, for the TeamSol Pricelist Report's dropdown.
   // Odoo's list shape varies, so the id/name are read defensively.
   useEffect(() => {
     if (fields?.includes('pricelist_id')) {
@@ -624,7 +625,7 @@ const GenerateReportForm = () => {
 
     const companyId = user?.company?.id ?? user?.company_id;
 
-    // Team Sol Pricelist Report: just the chosen pricelist, sent as `id`.
+    // TeamSol Pricelist Report: just the chosen pricelist, sent as `id`.
     if (code === 'teamsol_pricelist_report') {
       if (!dynamicFields?.pricelist_id) {
         toast.error('Pricelist required', {
@@ -1498,6 +1499,16 @@ const GenerateReport = () => {
     return (
       <ExpenseSheetReport
         title={tile.title || 'Employee Expense Sheet Report'}
+        code={tile.code}
+      />
+    );
+  }
+  // The TeamSol Pricelist Report is a company-scoped table of pricelists with
+  // per-row View/Download, the same shape as the expense sheet report.
+  if (tile?.code === 'teamsol_pricelist_report') {
+    return (
+      <PricelistReport
+        title={tile.title || 'TeamSol Pricelist Report'}
         code={tile.code}
       />
     );
