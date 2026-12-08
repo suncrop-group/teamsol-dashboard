@@ -321,10 +321,14 @@ const SalesDetails = () => {
 
   const lines = namedLines || salesOrder?.lines || [];
   // An order still waiting in the queue can be cancelled; once it is in
-  // Odoo, only while it is a quotation.
+  // Odoo, only while it is a quotation (Odoo reports that stage as
+  // Quotation / Draft / Quotation Sent / Sent before it becomes a Sales Order).
   const canCancel =
     isQueued(salesOrder) ||
-    (!isUnsynced(salesOrder) && salesOrder?.odooStatus === 'Quotation');
+    (!isUnsynced(salesOrder) &&
+      ['quotation', 'draft', 'sent', 'quotation sent'].includes(
+        String(salesOrder?.odooStatus).toLowerCase(),
+      ));
 
   return (
     <Container size="lg" px={0}>
